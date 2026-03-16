@@ -112,21 +112,103 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
 
-  /* ── Hero parallax on scroll ── */
+  /* ── Hero parallax & float card scroll explosion ── */
   const heroBg      = document.querySelector('.hero-bg');
   const heroContent = document.querySelector('.hero-content');
-  const heroHeight  = () => document.querySelector('.hero').offsetHeight;
+  const floatEls    = document.querySelectorAll('.float-card');
+  const heroEl      = document.querySelector('.hero');
+
+  // Extra scroll distance (px) reserved for the tag explosion before page moves on
+  const exScroll = () => window.innerHeight * 0.75;
+
+  /* ── Float card explosion ── */
+  let explVecs = null;
+
+  function initFloatExplosion() {
+    // Only run on viewports where the cards are visible
+    if (!heroEl || !floatEls.length || window.innerWidth <= 1024) return;
+
+    const hr  = heroEl.getBoundingClientRect();
+    const hcx = hr.left + hr.width  / 2;
+    const hcy = hr.top  + hr.height / 2;
+
+    explVecs = Array.from(floatEls).map(card => {
+      const cr = card.getBoundingClientRect();
+      return {
+        x: (cr.left + cr.width  / 2) - hcx,
+        y: (cr.top  + cr.height / 2) - hcy
+      };
+    });
+
+    // Start all cards clustered at hero center, invisible
+    floatEls.forEach((card, i) => {
+      const v = explVecs[i];
+      card.style.translate = `${-v.x}px ${-v.y}px`;
+      card.style.opacity   = '0';
+      card.style.scale     = '0.25';
+    });
+  }
+
+  function updateFloatExplosion(s) {
+    if (!explVecs) return;
+    const ex      = exScroll();
+    // Per-card stagger: fraction of exScroll before this card starts moving.
+    // Each card is normalised so it completes at exactly s = ex.
+    // Order matches DOM order: fc-1 … fc-8
+    const stagger = [0, 0.10, 0.18, 0.06, 0.08, 0.16, 0.04, 0.13];
+
+    floatEls.forEach((card, i) => {
+      const v     = explVecs[i];
+      const start = stagger[i];
+      // Map s from [start*ex, ex] → [0,1]
+      const raw   = Math.max(0, Math.min((s / ex - start) / (1 - start), 1));
+      const ease  = 1 - Math.pow(1 - raw, 3); // ease-out cubic
+
+      card.style.translate = `${-v.x * (1 - ease)}px ${-v.y * (1 - ease)}px`;
+      card.style.opacity   = String(Math.min(ease * 1.8, 1));
+      card.style.scale     = String(0.25 + 0.75 * ease);
+    });
+  }
+
+  // Shake the hero title until scrolling starts (signals tension before explosion)
+  const heroTitle = document.querySelector('.hero-title');
+  if (heroTitle) heroTitle.classList.add('is-shaking');
+
+  // Double rAF: ensures layout is fully painted before measuring card positions
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    initFloatExplosion();
+    updateFloatExplosion(window.scrollY);
+  }));
+
+  // Re-init on resize (vectors become stale after layout reflow)
+  window.addEventListener('resize', () => {
+    explVecs = null;
+    initFloatExplosion();
+    updateFloatExplosion(window.scrollY);
+  }, { passive: true });
+
 
   window.addEventListener('scroll', () => {
-    const s = window.scrollY;
-    const h = heroHeight();
-    if (s > h) return;
+    const s  = window.scrollY;
+    const ex = exScroll();
 
-    if (heroBg)      heroBg.style.transform      = `translateY(${s * 0.38}px)`;
+    // Kill the shake as soon as user scrolls
+    if (s > 2 && heroTitle) heroTitle.classList.remove('is-shaking');
+    const vh = window.innerHeight;
+
+    // Stop processing once the hero has fully scrolled away
+    if (s > ex + vh) return;
+
+    // Parallax only kicks in AFTER the explosion zone (when hero starts scrolling away)
+    const heroAway = Math.max(0, s - ex);
+
+    if (heroBg)      heroBg.style.transform      = `translateY(${heroAway * 0.38}px)`;
     if (heroContent) {
-      heroContent.style.transform = `translateY(${s * 0.18}px)`;
-      heroContent.style.opacity   = String(Math.max(0, 1 - s / (h * 0.65)));
+      heroContent.style.transform = `translateY(${heroAway * 0.18}px)`;
+      heroContent.style.opacity   = String(Math.max(0, 1 - heroAway / (vh * 0.65)));
     }
+
+    updateFloatExplosion(s);
   }, { passive: true });
 
 
